@@ -2,7 +2,9 @@
   "schema": 1,
   "plugin_code": "base",
   "plugin_abi": 1,
-  "feature_set": ["base.core"],
+  "feature_set": [
+    "base.core"
+  ],
   "preferences": {
     "features": [
       {
@@ -16,5 +18,10 @@
       "label": "Plugin data directory",
       "default": null
     }
+  },
+  "sandbox": {
+    "network": "loopback",
+    "listen": "loopback",
+    "gpu": false
   }
 }
