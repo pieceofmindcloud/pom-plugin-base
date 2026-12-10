@@ -15,7 +15,7 @@ mkdir -p "$work/ui"
 rm -rf "$work/i18n" && cp -R "$root/i18n" "$work/i18n"
 (
   cd "$work/ui"
-  npm_config_audit=false npm ci --no-fund >&2
+  npm ci --no-fund >&2
   npm run build >&2
 )
 [[ -s "$work/ui/dist/screens.js" && -s "$work/ui/dist/plugin.css" ]] \
