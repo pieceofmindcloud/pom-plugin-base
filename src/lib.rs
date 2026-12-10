@@ -1,5 +1,8 @@
 //! Minimal POM plugin boundary with an embedded UI contract.
 
+mod engine;
+
+use engine::EngineState;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::ffi::{c_char, c_void};
@@ -67,6 +70,7 @@ unsafe impl Sync for PluginApiV1 {}
 struct PluginState {
     workspace: Arc<WorkspaceState>,
     events: Arc<HostEvents>,
+    engine: Arc<EngineState>,
     upstream: Option<WorkspaceServer>,
 }
 
@@ -145,7 +149,11 @@ struct WorkspaceServer {
 }
 
 impl WorkspaceServer {
-    fn start(workspace: Arc<WorkspaceState>, events: Arc<HostEvents>) -> Result<Self, String> {
+    fn start(
+        workspace: Arc<WorkspaceState>,
+        events: Arc<HostEvents>,
+        engine: Arc<EngineState>,
+    ) -> Result<Self, String> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|error| error.to_string())?;
         listener
             .set_nonblocking(true)
@@ -160,7 +168,16 @@ impl WorkspaceServer {
         let thread_token = token.clone();
         let thread = thread::Builder::new()
             .name("pom-plugin-base-workspace".into())
-            .spawn(move || serve_workspace(listener, workspace, events, thread_token, thread_stop))
+            .spawn(move || {
+                serve_workspace(
+                    listener,
+                    workspace,
+                    events,
+                    engine,
+                    thread_token,
+                    thread_stop,
+                )
+            })
             .map_err(|error| error.to_string())?;
         Ok(Self {
             port,
@@ -195,12 +212,15 @@ fn serve_workspace(
     listener: TcpListener,
     workspace: Arc<WorkspaceState>,
     events: Arc<HostEvents>,
+    engine: Arc<EngineState>,
     token: String,
     stop: Arc<AtomicBool>,
 ) {
     while !stop.load(Ordering::Acquire) {
         match listener.accept() {
-            Ok((stream, _)) => handle_workspace_request(stream, &workspace, &events, &token),
+            Ok((stream, _)) => {
+                handle_workspace_request(stream, &workspace, &events, &engine, &token)
+            }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(10));
             }
@@ -209,39 +229,70 @@ fn serve_workspace(
     }
 }
 
+/// The largest body the loopback server reads (the echo route declares 64 KB).
+const MAX_BODY: usize = 128 * 1024;
+
 fn handle_workspace_request(
     mut stream: TcpStream,
     workspace: &WorkspaceState,
     events: &HostEvents,
+    engine: &EngineState,
     token: &str,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut request = Vec::new();
-    let mut chunk = [0_u8; 1024];
-    while request.len() < 16 * 1024 {
-        match stream.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(read) => {
-                request.extend_from_slice(&chunk[..read]);
-                if request.windows(4).any(|window| window == b"\r\n\r\n") {
-                    break;
-                }
-            }
-            Err(_) => return,
+    let mut chunk = [0_u8; 4096];
+    let header_end = loop {
+        if let Some(end) = request.windows(4).position(|window| window == b"\r\n\r\n") {
+            break end + 4;
         }
-    }
-
-    let request = String::from_utf8_lossy(&request);
-    let mut lines = request.lines();
+        if request.len() > 16 * 1024 {
+            return;
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => return,
+            Ok(read) => request.extend_from_slice(&chunk[..read]),
+        }
+    };
+    let head = String::from_utf8_lossy(&request[..header_end]).into_owned();
+    let mut lines = head.lines();
     let request_line = lines.next().unwrap_or_default();
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or_default();
     let path = parts.next().unwrap_or_default();
-    let authorized = lines.any(|line| {
-        line.split_once(':').is_some_and(|(name, value)| {
-            name.eq_ignore_ascii_case("x-pom-plugin-token") && value.trim() == token
-        })
-    });
+    let headers: Vec<(String, String)> = lines
+        .filter_map(|line| line.split_once(':'))
+        .map(|(name, value)| (name.trim().to_owned(), value.trim().to_owned()))
+        .collect();
+    let header = |name: &str| {
+        headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    };
+    // The POM proxy sends `x-pom-plugin-token`; the engine calls send the
+    // same token as a bearer (`engine.upstream`).
+    let authorized = header("x-pom-plugin-token") == Some(token)
+        || header("authorization").and_then(|value| value.strip_prefix("Bearer ")) == Some(token);
+    let length: usize = header("content-length")
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
+    if length > MAX_BODY {
+        write_json_response(
+            &mut stream,
+            "413 Payload Too Large",
+            &json!({"error": {"message": "body too large"}}),
+        );
+        return;
+    }
+    let mut body = request[header_end..].to_vec();
+    while body.len() < length {
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => body.extend_from_slice(&chunk[..read]),
+        }
+    }
+    body.truncate(length);
 
     let path = path.split('?').next().unwrap_or_default();
     if !authorized {
@@ -254,9 +305,48 @@ fn handle_workspace_request(
         write_json_response(&mut stream, "200 OK", &workspace_snapshot(workspace));
     } else if method == "GET" && path == "/events" {
         write_json_response(&mut stream, "200 OK", &events.snapshot());
+    } else if method == "GET" && path == "/engine" {
+        write_json_response(&mut stream, "200 OK", &engine.snapshot());
+    } else if method == "POST" && path == "/pom/route/echo" {
+        let (status, answer) = engine.echo(&headers, &body);
+        write_json_response(&mut stream, status, &answer);
+    } else if method == "POST" && path == "/pom/generate" {
+        // The example engine generates no text: one NDJSON error line.
+        let line =
+            b"{\"error\":\"this engine does not generate text, it serves the echo route\"}\n";
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            line.len()
+        );
+        let _ = stream.write_all(header.as_bytes());
+        let _ = stream.write_all(line);
     } else {
         write_json_response(&mut stream, "404 Not Found", &json!({"error": "not found"}));
     }
+}
+
+/// The current time as `YYYY-MM-DDTHH:MM:SSZ`.
+pub(crate) fn now_rfc3339() -> String {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs() as i64);
+    let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest / 60 % 60,
+        rest % 60
+    )
 }
 
 fn write_json_response(stream: &mut TcpStream, status: &str, body: &Value) {
@@ -311,10 +401,17 @@ impl PluginState {
     fn new() -> Self {
         let workspace = Arc::new(WorkspaceState::default());
         let events = Arc::new(HostEvents::default());
-        let upstream = WorkspaceServer::start(Arc::clone(&workspace), Arc::clone(&events)).ok();
+        let engine = Arc::new(EngineState::default());
+        let upstream = WorkspaceServer::start(
+            Arc::clone(&workspace),
+            Arc::clone(&events),
+            Arc::clone(&engine),
+        )
+        .ok();
         Self {
             workspace,
             events,
+            engine,
             upstream,
         }
     }
@@ -370,7 +467,19 @@ fn encode_base64(bytes: &[u8]) -> String {
 fn query_inner(state: &PluginState, request: &[u8]) -> Result<Value, String> {
     let request: Value = serde_json::from_slice(request).map_err(|error| error.to_string())?;
     match request["operation"].as_str().unwrap_or_default() {
-        "host.configure" => configure_workspace(&state.workspace, &request),
+        "host.configure" => {
+            state.engine.configure(&request);
+            configure_workspace(&state.workspace, &request)
+        }
+        "host.services" => Ok(state.engine.services()),
+        "engine.load" => state.engine.load(&request),
+        "engine.unload" => Ok(state.engine.unload()),
+        "engine.status" => Ok(state.engine.status()),
+        "engine.upstream" => match (&state.upstream, state.engine.is_loaded()) {
+            (Some(server), true) => Ok(server.response()),
+            (Some(_), false) => Ok(json!({"status": "starting"})),
+            (None, _) => Ok(json!({"status": "error", "error": "the loopback server is down"})),
+        },
         "host.event" => state.events.record(&request),
         "workspace.projects" => Ok(workspace_snapshot(&state.workspace)),
         "ui.upstream" => state

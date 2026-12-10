@@ -23,5 +23,25 @@
     "network": "loopback",
     "listen": "loopback",
     "gpu": false
+  },
+  "engine_routes": {
+    "list": [
+      {
+        "path": "echo",
+        "description": "Example route of the base plugin: repeats the text it is sent, and reversed",
+        "max_body_kb": 64,
+        "accept": [
+          "application/json"
+        ],
+        "produce": [
+          "application/json"
+        ],
+        "timeout_s": 10,
+        "usage": {
+          "unit": "work",
+          "name": "echoes"
+        }
+      }
+    ]
   }
 }

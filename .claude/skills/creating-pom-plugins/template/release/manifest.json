@@ -16,5 +16,10 @@
       "label": "Plugin data directory",
       "default": null
     }
+  },
+  "sandbox": {
+    "network": "loopback",
+    "listen": "loopback",
+    "gpu": false
   }
 }

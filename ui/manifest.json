@@ -44,6 +44,15 @@
           },
           "icon": "folder-tree",
           "to": "/projetos"
+        },
+        {
+          "id": "engine",
+          "label": {
+            "en": "Engine route",
+            "pt-BR": "Rota de motor"
+          },
+          "icon": "messages-square",
+          "to": "/rota-motor"
         }
       ]
     }
@@ -58,6 +67,11 @@
       "path": "/projetos",
       "screen": "projects",
       "full_bleed": true
+    },
+    {
+      "path": "/rota-motor",
+      "screen": "engine",
+      "full_bleed": true
     }
   ],
   "screens": {
@@ -71,6 +85,13 @@
     "projects": {
       "module": "ui/screens.js",
       "export": "projects",
+      "styles": [
+        "ui/plugin.css"
+      ]
+    },
+    "engine": {
+      "module": "ui/screens.js",
+      "export": "engine",
       "styles": [
         "ui/plugin.css"
       ]

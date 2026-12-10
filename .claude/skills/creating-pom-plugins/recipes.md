@@ -118,6 +118,20 @@ token hidden from `Debug`). Routes: `GET /node`, `GET /peers`,
 identity statements; anything else is 403). `context.rs` in the template
 already keeps `host_api` only when it is loopback.
 
+### F2. Offering tools to agents (`tools`)
+
+1. Declare `tools` in `release/manifest.json` (reference.md section 3), few
+   tools, each with a precise `input_schema`.
+2. Handle `rpc.tools.call`: match `params.name`, run, answer `{content:
+   [{type: "text", text}], is_error?}`. Under 10 s only: start long work in
+   a thread, return `{"handle": ...}` as text and offer a `read_<thing>`
+   tool that polls it.
+3. Report progress with `POST /api/plugin-host/event {type, payload}`; add
+   `notify` when the person must hear, and `notify.actions` for a question
+   (`notification.answer` brings the reply).
+4. To use another plugin's tool, `POST /api/plugin-host/tools/call`.
+5. Test the manifest section and the reply shape with a contract test.
+
 ## G. Using the node's models (`gateway`)
 
 `gateway.openai_base_url` + `Authorization: Bearer <gateway.api_key>`:
@@ -138,6 +152,26 @@ The contract is `docs/subsystems/inference.md` 7.1 and
 `docs/subsystems/deployment.md` 1.6; the reference is `pom-plugin-strata`
 (`src/engine.rs`, `src/proxy.rs`, `src/settings.rs`). Change both sides
 together.
+
+### H2. Routes of the engine's own (`engine_routes`)
+
+An engine whose API is more than text generation (embeddings, speech, a
+classifier, an ONNX model) may serve routes of its own, without a route in the
+POM core: declare them in the release manifest's `engine_routes` section
+(path, description, `max_body_kb`, `accept`, `produce`, `timeout_s`,
+`usage.unit` `gpu_ms|tokens|work`, `log_input`), repeat the paths in the
+service's `routes`, and serve `POST /pom/route/<path>` on `engine.upstream`.
+Clients call `POST /v1/engines/<code>/<path>` with an API key whose
+`engine_scopes` opens the engine; the POM routes the call to a machine serving
+the model, proxies it (body, type and status allowlists, hardened headers),
+audits every call (input and answer, or only type, size and hash of a media
+input with `log_input: false`) to the logs plugin, and meters the usage the
+answer reports (`x_pom.usage` or `x-pom-usage`), which the logs plugin's GPU
+millisecond budgets enforce. The install dialog lists the routes; an update
+that adds or widens one asks again. Free by default: a plugin that charges
+reads the `x-pom-caller-*` headers. The full contract is the
+`pom-inference-engine` skill's `engine-contract.md` and
+`docs/subsystems/security-model.md` ("Plugin engine routes").
 
 ## I. Slot inside a native screen
 

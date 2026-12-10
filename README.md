@@ -2,20 +2,22 @@
 
 The public starter and tutorial for building plugins for the POM. It shows the host ABI boundary, automatic menu registration with submenus through `pom-plugin-ui/v1`, embedded React screens in the pieceofmind.cloud visual identity, locale catalogs, the `pom-plugin-events/v1` events and notifications protocol, and repeatable build and packaging commands.
 
-The plugin appears in the POM sidebar as **POM - Plugins**, with the POM icon and two submenus:
+The plugin appears in the POM sidebar as **POM - Plugins**, with the POM icon and three submenus:
 
 - **Plugin**: the tutorial. How to build a plugin in five steps, every feature a plugin can use, and a live demo that sends a notice to this user, a notice to the whole network, and an Accept or Cancel question whose answer comes back to the screen. Two more buttons run a simulated install under POM's own loader (`loader.show`, `loader.progress`, `loader.error`, `loader.success`, host version 7), one of them failing so its **Try again** (`loader.retry`) can be seen. It also shows the events received by the screen (language, theme) and by the native backend (`host.event`).
 - **Projects**: the shared workspace project list, a small screen to copy when starting a new view.
+- **Engine route**: a toy inference engine with a route of its own. The plugin publishes an `inference` service that runs `pom-example` package folders, writes one (`pom-plugin-base-echo`, with a `pom-model.json`) into the node's model folder, and serves `POST /v1/engines/base/echo` once the operator deploys that package. The route is declared in `release/manifest.json` (`engine_routes`) and in the service's `routes`; the screen calls it with an API key that has the engine route scope, shows the answer and the calls the engine received, and the POM keeps its own record of every call.
 
 ## Project layout
 
 ```text
 Cargo.toml             Rust cdylib and dependencies
 src/lib.rs              Versioned plugin ABI and UI asset interface
+src/engine.rs           The example engine: service, package folder, engine.* and the echo route
 build.rs                Embeds built UI files and locale catalogs
 ui/manifest.json        Menu, submenu, route, screen, locale, description, screenshot, and asset declarations
 ui/src/host/runtime.ts   Host SDK helpers: i18n, plugin API, events and notifications
-ui/src/screens/          React screen components (Tutorial, Projects)
+ui/src/screens/          React screen components (Tutorial, Projects, Engine)
 ui/src/plugin.css        Screen styles (pieceofmind.cloud identity, light and dark)
 ui/icon.png              Plugin-owned menu image (the POM icon)
 docs/                    Guides shown in plugin documentation

@@ -32,7 +32,7 @@ fn contains_term(haystack: &[u8], pattern: &[u8]) -> bool {
 }
 
 #[test]
-fn manifest_registers_the_tutorial_section_with_two_submenus() {
+fn manifest_registers_the_tutorial_section_with_three_submenus() {
     let manifest = json("ui/manifest.json");
     assert_eq!(manifest["schema"], "pom-plugin-ui/v1");
     assert_eq!(manifest["plugin_code"], "base");
@@ -60,12 +60,16 @@ fn manifest_registers_the_tutorial_section_with_two_submenus() {
         .iter()
         .map(|child| child["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["plugin", "projects"]);
+    assert_eq!(ids, ["plugin", "projects", "engine"]);
     assert_eq!(children[1]["label"]["pt-BR"], "Projetos");
 
     let routes = manifest["routes"].as_array().expect("routes array");
-    assert_eq!(routes.len(), 2);
-    for (path, screen) in [("/plugin", "tutorial"), ("/projetos", "projects")] {
+    assert_eq!(routes.len(), 3);
+    for (path, screen) in [
+        ("/plugin", "tutorial"),
+        ("/projetos", "projects"),
+        ("/rota-motor", "engine"),
+    ] {
         let route = routes
             .iter()
             .find(|route| route["path"] == path)
@@ -82,6 +86,15 @@ fn manifest_registers_the_tutorial_section_with_two_submenus() {
             .iter()
             .any(|style| style == "ui/plugin.css"));
     }
+}
+
+#[test]
+fn the_release_manifest_declares_the_example_engine_route() {
+    let manifest = json("release/manifest.json");
+    let route = &manifest["engine_routes"]["list"][0];
+    assert_eq!(route["path"], "echo");
+    assert_eq!(route["accept"][0], "application/json");
+    assert_eq!(route["usage"]["unit"], "work");
 }
 
 #[test]
@@ -157,7 +170,11 @@ fn catalogs_assets_and_screen_text_keys_are_complete() {
     );
     let catalog_keys: BTreeSet<_> = en.as_object().unwrap().keys().cloned().collect();
     let mut used = BTreeSet::new();
-    for path in ["ui/src/screens/Tutorial.tsx", "ui/src/screens/Projects.tsx"] {
+    for path in [
+        "ui/src/screens/Tutorial.tsx",
+        "ui/src/screens/Projects.tsx",
+        "ui/src/screens/Engine.tsx",
+    ] {
         let source = text(path);
         // `t("key"` only when `t` is a whole identifier, not the end of
         // `usePomEvent("...` or similar calls.
@@ -197,6 +214,11 @@ fn catalogs_assets_and_screen_text_keys_are_complete() {
     }
     for action in ["delivered", "failed", "accepted", "cancelled"] {
         used.insert(format!("demo.response.{action}"));
+    }
+    // The steps of the engine route screen.
+    for step in ["package", "deploy", "key", "call"] {
+        used.insert(format!("engine.step.{step}.title"));
+        used.insert(format!("engine.step.{step}.body"));
     }
     for theme in ["light", "dark"] {
         used.insert(format!("theme.{theme}"));
