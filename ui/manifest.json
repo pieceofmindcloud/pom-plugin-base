@@ -101,6 +101,19 @@
     "en": "i18n/en.json",
     "pt-BR": "i18n/pt-BR.json"
   },
+  "development": {
+    "rebuild": [
+      {
+        "run": [
+          "scripts/dev-ui.sh"
+        ],
+        "os": [
+          "linux",
+          "macos"
+        ]
+      }
+    ]
+  },
   "assets": [
     "ui/screens.js",
     "ui/plugin.css",

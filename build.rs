@@ -1,4 +1,7 @@
-use std::{env, fs, path::Path};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 fn content_type(name: &str) -> &'static str {
     match Path::new(name)
@@ -14,18 +17,33 @@ fn content_type(name: &str) -> &'static str {
     }
 }
 
+/// Where the built UI is: the POM's local rebuild builds it in
+/// `POM_PLUGIN_OUT_DIR` (`scripts/dev-ui.sh`, the source is read-only there),
+/// any other build in the source's `ui/dist` (`scripts/build-ui.sh`).
+fn ui_dist(root: &Path) -> PathBuf {
+    println!("cargo:rerun-if-env-changed=POM_PLUGIN_OUT_DIR");
+    env::var("POM_PLUGIN_OUT_DIR")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .map(|out| Path::new(&out).join("ui-build/ui/dist"))
+        .filter(|dist| dist.join("screens.js").is_file())
+        .unwrap_or_else(|| root.join("ui/dist"))
+}
+
 fn main() {
     let root = env::var("CARGO_MANIFEST_DIR").expect("manifest directory");
+    let root = Path::new(&root);
+    let dist = ui_dist(root);
     let mut entries = Vec::new();
 
     for (directory, prefix, extensions) in [
-        ("ui/dist", "ui", &["js", "css"][..]),
-        ("ui", "ui", &["png"][..]),
-        ("ui/dist/i18n", "i18n", &["json"][..]),
-        ("docs", "docs", &["md"][..]),
+        (dist.clone(), "ui", &["js", "css"][..]),
+        (root.join("ui"), "ui", &["png"][..]),
+        (dist.join("i18n"), "i18n", &["json"][..]),
+        (root.join("docs"), "docs", &["md"][..]),
     ] {
-        println!("cargo:rerun-if-changed={directory}");
-        let Ok(files) = fs::read_dir(Path::new(&root).join(directory)) else {
+        println!("cargo:rerun-if-changed={}", directory.display());
+        let Ok(files) = fs::read_dir(&directory) else {
             continue;
         };
         for file in files.flatten() {
